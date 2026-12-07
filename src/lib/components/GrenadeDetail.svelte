@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { user } from '$lib/stores/auth';
+  import { updateGrenadeInStore } from '$lib/stores/grenades';
 
   const STRAPI_URL = import.meta.env.VITE_STRAPI_URL;
 
@@ -167,8 +168,40 @@
         onGrenadeLoad(grenade);
       }
 
+      // Record a unique session view for published grenades
+      if (!isDraft && grenade.documentId) {
+        recordGrenadeView(grenade.documentId);
+      }
+
     } catch (error) {
       console.error('Error fetching grenade details:', error);
+    }
+  }
+
+  async function recordGrenadeView(documentId: string) {
+    try {
+      const storageKey = `viewed_grenade_${documentId}`;
+      if (sessionStorage.getItem(storageKey)) {
+        return;
+      }
+      sessionStorage.setItem(storageKey, '1');
+
+      const response = await fetch(`${STRAPI_URL}/api/grenades/${documentId}/view`, {
+        method: 'POST'
+      });
+
+      if (!response.ok) return;
+
+      const data = await response.json();
+      if (typeof data?.data?.views === 'number' && grenade) {
+        grenade = {
+          ...grenade,
+          views: data.data.views
+        };
+        updateGrenadeInStore(documentId, { views: data.data.views });
+      }
+    } catch (error) {
+      console.error('Error recording grenade view:', error);
     }
   }
 
@@ -203,7 +236,10 @@
     
     const jwt = localStorage.getItem('jwt');
     if (!jwt) {
-        console.error('No JWT found - user must be logged in to like');
+        const steamLogin = document.querySelector('.steam-login');
+        if (steamLogin instanceof HTMLElement) {
+          steamLogin.click();
+        }
         return;
     }
 
@@ -228,12 +264,12 @@
             likedBy: data.data.likedBy || []
         };
 
-        isLiked = grenade.likedBy.some(u => u.id === $user?.id);
-        console.log('Updated like state:', { 
-            likes: grenade.likes,
-            likedBy: grenade.likedBy,
-            isLiked 
+        updateGrenadeInStore(grenade.documentId, {
+          likes: grenade.likes,
+          likedBy: grenade.likedBy
         });
+
+        isLiked = grenade.likedBy.some(u => u.id === $user?.id);
 
     } catch (error) {
         console.error('Error toggling like:', error);

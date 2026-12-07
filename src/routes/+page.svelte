@@ -7,10 +7,8 @@
   import { fade, slide } from 'svelte/transition';
   import { onMount } from 'svelte';
   import { searchTerm } from '$lib/stores/search';
-  import { loadFilterData } from '$lib/stores/filters';
   import { filters } from '$lib/stores/filters';
-  
-  const STRAPI_URL = import.meta.env.VITE_STRAPI_URL;
+  import { publishedGrenades, grenadesLoading, loadPublishedGrenades } from '$lib/stores/grenades';
   
   let isSearchOpen = false;
   let searchInput;
@@ -19,62 +17,45 @@
     easing: cubicOut
   });
   let headerVisible = false;
-  let grenades = [];
-  let isLoading = true;
   let showFilterMenu = false;
   let selectedSort = 'newest'; // default sort
 
   const sortOptions = [
     { value: 'newest', label: 'Newest First' },
     { value: 'oldest', label: 'Oldest First' },
+    { value: 'most-liked', label: 'Most Liked' },
+    { value: 'most-viewed', label: 'Most Viewed' },
     { value: 'a-z', label: 'Name (A-Z)' },
     { value: 'z-a', label: 'Name (Z-A)' }
   ];
 
-  async function fetchGrenades() {
-    try {
-      const response = await fetch(`${STRAPI_URL}/api/grenades?status=published&populate=*`);
-      const { data } = await response.json();
-      
-      grenades = data.map(grenade => ({
-        id: grenade.id,
-        documentId: grenade.documentId,
-        title: grenade.title || 'Untitled',
-        author: grenade.user?.username || 'Unknown',
-        likes: grenade.likes || 0,
-        views: grenade.views || 0,
-        type: grenade.type?.name || 'Unknown',
-        map: grenade.map?.name || 'Unknown',
-        team: grenade.team?.name || 'Unknown',
-        createdAt: grenade.createdAt,
-        image: grenade.thumbnail 
-          ? `${import.meta.env.VITE_STRAPI_URL}${grenade.thumbnail.url}` 
-          : '/images/default.jpg',
-        video: grenade.video ? {
-          src: `${import.meta.env.VITE_STRAPI_URL}${grenade.video.url}`,
-          preview: grenade.thumbnail 
-            ? `${import.meta.env.VITE_STRAPI_URL}${grenade.thumbnail.url}` 
-            : '/images/default.jpg'
-        } : null
-      }));
-      
-      // Initial sort by newest
-      grenades.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  $: isLoading = $grenadesLoading;
 
-      console.log('Processed grenades:', grenades); // Debug log
-    } catch (error) {
-      console.error('Error fetching grenades:', error);
-    } finally {
-      isLoading = false;
+  $: grenades = [...$publishedGrenades].sort((a, b) => {
+    switch (selectedSort) {
+      case 'newest':
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      case 'oldest':
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      case 'most-liked':
+        return (b.likes || 0) - (a.likes || 0);
+      case 'most-viewed':
+        return (b.views || 0) - (a.views || 0);
+      case 'a-z':
+        return a.title.localeCompare(b.title);
+      case 'z-a':
+        return b.title.localeCompare(a.title);
+      default:
+        return 0;
     }
-  }
+  });
 
   onMount(async () => {
     setTimeout(() => {
       headerVisible = true;
     }, 100);
     
-    await fetchGrenades();
+    await loadPublishedGrenades();
   });
 
   function toggleSearch() {
@@ -108,22 +89,6 @@
   function handleSort(option) {
     selectedSort = option.value;
     showFilterMenu = false;
-    
-    // Sort the grenades array based on selection
-    grenades = [...grenades].sort((a, b) => {
-      switch(option.value) {
-        case 'newest':
-          return new Date(b.createdAt) - new Date(a.createdAt);
-        case 'oldest':
-          return new Date(a.createdAt) - new Date(b.createdAt);
-        case 'a-z':
-          return a.title.localeCompare(b.title);
-        case 'z-a':
-          return b.title.localeCompare(a.title);
-        default:
-          return 0;
-      }
-    });
   }
 
   // Close menu when clicking outside

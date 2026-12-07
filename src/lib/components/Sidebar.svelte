@@ -4,180 +4,178 @@
   import { sidebarWidth } from '$lib/stores/sidebar';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { createEventDispatcher } from 'svelte';
-  import { filters } from '$lib/stores/filters';
-  const dispatch = createEventDispatcher();
-  
-  const STRAPI_URL = import.meta.env.VITE_STRAPI_URL;
-  
-  // Add state for maps data
-  let mapsByCategory = [];
-  let isLoading = true;
+  import { page } from '$app/stores';
+  import {
+    filters,
+    mapOptions,
+    teamOptions,
+    grenadeTypes as rawGrenadeTypes,
+    collections as rawCollections,
+    isFiltersLoading
+  } from '$lib/stores/filters';
+  import { publishedGrenades } from '$lib/stores/grenades';
+  import { user } from '$lib/stores/auth';
 
-  // Add teams state
-  let teams = [];
-
-  // Add state for grenade types
-  let grenadeTypes = [];
-
-  // Add state for collections
-  let collections = [];
-
-  // Add this near the top of the script section
+  // Sidebar collapse state
   let isMinimized = false;
-  
+
   onMount(() => {
-    // Get the stored sidebar state, default to 'true' (minimized) if not set
     const storedState = localStorage.getItem('sidebarMinimized');
     isMinimized = storedState === null ? true : storedState === 'true';
-    
-    // Set initial width based on state
     sidebarWidth.set(isMinimized ? '72px' : '240px');
   });
 
   function toggleSidebar() {
     isMinimized = !isMinimized;
-    // Store the new state
     localStorage.setItem('sidebarMinimized', isMinimized);
     sidebarWidth.set(isMinimized ? '72px' : '240px');
   }
 
-  // Fetch maps data on mount
-  onMount(async () => {
-    try {
-      // Fetch maps
-      const mapsResponse = await fetch(`${STRAPI_URL}/api/maps?populate=*`);
-      const mapsData = await mapsResponse.json();
-      
-      // Fetch teams
-      const teamsResponse = await fetch(`${STRAPI_URL}/api/teams?populate=*`);
-      const teamsData = await teamsResponse.json();
+  function matchesFiltersExcluding(grenade, activeFilters, currentUser, excludeDimension) {
+    if (excludeDimension !== 'MAPS' && activeFilters.map !== 'All Maps' && grenade.map !== activeFilters.map) {
+      return false;
+    }
+    if (excludeDimension !== 'TEAMS' && activeFilters.team !== 'Both Teams' && grenade.team !== activeFilters.team) {
+      return false;
+    }
+    if (excludeDimension !== 'GRENADES' && activeFilters.grenade !== 'All Grenades' && grenade.type !== activeFilters.grenade) {
+      return false;
+    }
+    if (excludeDimension !== 'COLLECTIONS' && activeFilters.collection !== 'No Collection') {
+      if (activeFilters.collection === 'Liked') {
+        if (!currentUser || !grenade.likedBy?.some(u => u.id === currentUser.id)) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
 
-      // Fetch grenade types
-      const typesResponse = await fetch(`${STRAPI_URL}/api/types?populate=*`);
-      const typesData = await typesResponse.json();
+  $: isLoading = $isFiltersLoading;
 
-      // Fetch collections
-      const collectionsResponse = await fetch(`${STRAPI_URL}/api/collections?populate=*`);
-      const collectionsData = await collectionsResponse.json();
-      
-      // Process collections data
-      collections = collectionsData.data.map(collection => ({
+  $: grenadesForMapCounts = $publishedGrenades.filter(g => matchesFiltersExcluding(g, $filters, $user, 'MAPS'));
+  $: grenadesForTeamCounts = $publishedGrenades.filter(g => matchesFiltersExcluding(g, $filters, $user, 'TEAMS'));
+  $: grenadesForTypeCounts = $publishedGrenades.filter(g => matchesFiltersExcluding(g, $filters, $user, 'GRENADES'));
+  $: grenadesForCollectionCounts = $publishedGrenades.filter(g => matchesFiltersExcluding(g, $filters, $user, 'COLLECTIONS'));
+
+  $: collections = $rawCollections
+    .map(collection => {
+      let count = 0;
+      if (collection.value === 'NO_COLLECTION' || collection.name === 'No Collection') {
+        count = grenadesForCollectionCounts.length;
+      } else if (collection.value === 'LIKED' || collection.name === 'Liked') {
+        count = $user
+          ? grenadesForCollectionCounts.filter(g => g.likedBy?.some(u => u.id === $user.id)).length
+          : 0;
+      }
+      return {
         name: collection.name,
         value: collection.value,
-        icon: collection.icon || null
-      })).sort((a, b) => {
-        // Define the custom order using the API value field
-        const order = {
-          'NO_COLLECTION': 0,
-          'LIKED': 1
-        };
-        
-        // Use the order object to determine sort position
-        // Collections not in the order object will be sorted alphabetically after the ordered ones
-        const orderA = order[a.value] ?? 999;
-        const orderB = order[b.value] ?? 999;
-        
-        if (orderA === orderB) {
-          // If both items are not in the order object, sort alphabetically
-          return a.name.localeCompare(b.name);
-        }
+        icon: collection.icon || null,
+        count
+      };
+    })
+    .sort((a, b) => {
+      const order = {
+        'NO_COLLECTION': 0,
+        'LIKED': 1
+      };
+      const orderA = order[a.value] ?? 999;
+      const orderB = order[b.value] ?? 999;
+      if (orderA === orderB) {
+        return a.name.localeCompare(b.name);
+      }
+      return orderA - orderB;
+    });
+
+  $: teams = $teamOptions
+    .map(team => ({
+      name: team.name,
+      value: team.value,
+      icon: team.icon || null,
+      count:
+        team.value === 'BOTH' || team.name === 'Both Teams'
+          ? grenadesForTeamCounts.length
+          : grenadesForTeamCounts.filter(g => g.team === team.name).length
+    }))
+    .sort((a, b) => {
+      const order = { 'Both Teams': 0, 'Counter-Terrorists': 1, 'Terrorists': 2 };
+      return (order[a.name] ?? 999) - (order[b.name] ?? 999);
+    });
+
+  $: grenadeTypes = $rawGrenadeTypes
+    .map(type => ({
+      name: type.name,
+      value: type.value,
+      icon: type.icon || null,
+      count:
+        type.value === 'ALL_GRENADES' || type.name === 'All Grenades'
+          ? grenadesForTypeCounts.length
+          : grenadesForTypeCounts.filter(g => g.type === type.name).length
+    }))
+    .sort((a, b) => {
+      const order = {
+        'ALL_GRENADES': 0,
+        'SMOKE': 1,
+        'MOLOTOV': 2,
+        'FLASH': 3,
+        'HE': 4,
+        'DECOY': 5
+      };
+      return (order[a.value] ?? 999) - (order[b.value] ?? 999);
+    });
+
+  $: mapsByCategory = (() => {
+    const groupedMaps = $mapOptions.reduce((acc, map) => {
+      const category = map.category?.name || 'Uncategorized';
+
+      let group = acc.find(g => g.category === category);
+      if (!group) {
+        group = { category, maps: [] };
+        acc.push(group);
+      }
+
+      const count =
+        map.value === 'ALL_MAPS' || map.name === 'All Maps'
+          ? grenadesForMapCounts.length
+          : grenadesForMapCounts.filter(g => g.map === map.name).length;
+
+      group.maps.push({
+        name: map.name,
+        value: map.value,
+        icon: map.icon || null,
+        count
+      });
+
+      return acc;
+    }, []);
+
+    groupedMaps.forEach(group => {
+      group.maps.sort((a, b) => a.name.localeCompare(b.name));
+    });
+
+    const categoryOrder = {
+      'General': 0,
+      'Active Duty': 1,
+      'Reserve': 2,
+      'Community': 3
+    };
+
+    groupedMaps.sort((a, b) => {
+      const orderA = categoryOrder[a.category] !== undefined ? categoryOrder[a.category] : 4;
+      const orderB = categoryOrder[b.category] !== undefined ? categoryOrder[b.category] : 4;
+      if (orderA !== orderB) {
         return orderA - orderB;
-      });
+      }
+      return a.category.localeCompare(b.category);
+    });
 
-      // Process teams data
-      teams = teamsData.data.map(team => ({
-        name: team.name,
-        value: team.value,
-        icon: team.icon || null
-      })).sort((a, b) => {
-        // Custom sort order: Both Teams first, then CT, then T
-        const order = { 'Both Teams': 0, 'Counter-Terrorists': 1, 'Terrorists': 2 };
-        return order[a.name] - order[b.name];
-      });
+    return groupedMaps;
+  })();
 
-      // Process grenade types data and sort them
-      grenadeTypes = typesData.data.map(type => ({
-        name: type.name,
-        value: type.value,
-        icon: type.icon || null,
-        count: grenadeCounts[type.name] || 0
-      })).sort((a, b) => {
-        // Define the custom order using the API value field
-        const order = {
-          'ALL_GRENADES': 0,
-          'SMOKE': 1,
-          'MOLOTOV': 2,
-          'FLASH': 3,
-          'HE': 4,
-          'DECOY': 5
-        };
-        
-        // Use the order object to determine sort position
-        return (order[a.value] ?? 999) - (order[b.value] ?? 999);
-      });
-
-      // Group maps by category
-      const groupedMaps = mapsData.data.reduce((acc, map) => {
-        const category = map.category?.name || 'Uncategorized';
-        
-        if (!acc.find(g => g.category === category)) {
-          acc.push({
-            category: category,
-            maps: []
-          });
-        }
-
-        const group = acc.find(g => g.category === category);
-        group.maps.push({
-          name: map.name,
-          icon: map.icon || null
-        });
-
-        return acc;
-      }, []);
-
-      // Sort maps within each category
-      groupedMaps.forEach(group => {
-        group.maps.sort((a, b) => a.name.localeCompare(b.name));
-      });
-
-      // Sort categories with custom order: General first, Active Duty second, Reserve third, Community fourth, then others
-      groupedMaps.sort((a, b) => {
-        const categoryOrder = {
-          'General': 0,
-          'Active Duty': 1,
-          'Reserve': 2,
-          'Community': 3
-        };
-        
-        const orderA = categoryOrder[a.category] !== undefined ? categoryOrder[a.category] : 4;
-        const orderB = categoryOrder[b.category] !== undefined ? categoryOrder[b.category] : 4;
-        
-        if (orderA !== orderB) {
-          return orderA - orderB;
-        }
-        
-        return a.category.localeCompare(b.category);
-      });
-
-      mapsByCategory = groupedMaps;
-      isLoading = false;
-    } catch (error) {
-      console.error('Error fetching data:', error);
-      isLoading = false;
-    }
-  });
-
-  const grenadeCounts = {
-    'Smoke Grenade': 67,
-    'Molotov': 14,
-    'Flashbang': 14,
-    'High Explosive Grenade': 7,
-    'Decoy Grenade': 0
-  };
-
-  // Update navigationItems to use collections
+  // Update navigationItems reactively
   $: navigationItems = [
     {
       title: 'MAPS',
@@ -201,12 +199,12 @@
     }
   ];
 
-  // Track active selection for each category
-  let activeSelections = {
-    'MAPS': 'All Maps',
-    'TEAMS': 'Both Teams',
-    'GRENADES': 'All Grenades',
-    'COLLECTIONS': 'No Collection',
+  // Keep active selections synced with the filters store
+  $: activeSelections = {
+    'MAPS': $filters.map,
+    'TEAMS': $filters.team,
+    'GRENADES': $filters.grenade,
+    'COLLECTIONS': $filters.collection,
     'RESET': 'Reset Filters'
   };
 
@@ -250,7 +248,6 @@
   }
 
   function selectItem(category, itemName) {
-    activeSelections[category] = itemName;
     activeSubmenu = null;
     
     // Update the filters store
@@ -268,6 +265,10 @@
           return current;
       }
     });
+
+    if ($page.url.pathname !== '/') {
+      goto('/');
+    }
   }
 
   // Add this function to handle logo clicks
@@ -276,13 +277,6 @@
   }
 
   function resetFilters() {
-    activeSelections = {
-      'MAPS': 'All Maps',
-      'TEAMS': 'Both Teams',
-      'GRENADES': 'All Grenades',
-      'COLLECTIONS': 'No Collection',
-      'RESET': 'Reset Filters'
-    };
     filters.set({
       map: 'All Maps',
       team: 'Both Teams',
@@ -290,17 +284,10 @@
       collection: 'No Collection'
     });
     activeSubmenu = null;
+    if ($page.url.pathname !== '/') {
+      goto('/');
+    }
   }
-
-  // Make sure filters store is initialized with default values
-  onMount(() => {
-    filters.set({
-      map: 'All Maps',
-      team: 'Both Teams',
-      grenade: 'All Grenades',
-      collection: 'No Collection'
-    });
-  });
 
   // Add this helper function at the top of your script section
   function findMapIcon(mapsByCategory, mapName) {
@@ -401,7 +388,7 @@
             <span class="active-selection text-truncate">
               {activeSelections[section.title]}
             </span>
-            {#if section.title === 'GRENADES' && section.items.find(item => item.name === activeSelections[section.title])?.count}
+            {#if section.title === 'GRENADES' && section.items.find(item => item.name === activeSelections[section.title])?.count !== undefined}
               <span class="count">
                 {section.items.find(item => item.name === activeSelections[section.title]).count}
               </span>
@@ -433,7 +420,10 @@
                         {:else}
                           <span class="item-icon"></span>
                         {/if}
-                        {map.name}
+                        <span class="item-name text-truncate">{map.name}</span>
+                        {#if map.count !== undefined}
+                          <span class="count">{map.count}</span>
+                        {/if}
                       </li>
                     {/each}
                   {/each}

@@ -129,15 +129,18 @@
 
   async function fetchMaps() {
     try {
-      const response = await fetch(`${STRAPI_URL}/api/maps?fields[0]=name&fields[1]=id&fields[2]=documentId`);
+      const response = await fetch(`${STRAPI_URL}/api/maps?fields[0]=name&fields[1]=id&fields[2]=documentId&fields[3]=value&pagination[pageSize]=100`);
       const data = await response.json();
       
-      maps = data.data.map((map: MapData) => ({
-        id: map.id,
-        documentId: map.documentId,
-        value: map.documentId,
-        label: map.name
-      })).sort((a, b) => a.label.localeCompare(b.label));
+      maps = (data.data || [])
+        .filter((map: MapData & { value?: string }) => map.value !== 'ALL_MAPS' && map.name !== 'All Maps')
+        .map((map: MapData) => ({
+          id: map.id,
+          documentId: map.documentId,
+          value: map.documentId,
+          label: map.name
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label));
     } catch (error) {
       console.error('Error fetching maps:', error);
     }
@@ -163,19 +166,25 @@
 
   async function fetchTypes() {
     try {
-      const response = await fetch(`${STRAPI_URL}/api/types?fields[0]=name&fields[1]=value&fields[2]=documentId&fields[3]=id`);
+      const response = await fetch(`${STRAPI_URL}/api/types?fields[0]=name&fields[1]=value&fields[2]=documentId&fields[3]=id&pagination[pageSize]=100`);
       const data = await response.json();
       
-      console.log('Raw types data:', data);
-      
-      types = data.data.map((type: TypeData) => ({
-        id: type.id,
-        documentId: type.documentId,
-        value: type.documentId,
-        label: type.name
-      })).sort((a, b) => a.label.localeCompare(b.label));
-      
-      console.log('Processed types:', types);
+      const seenValues = new Set<string>();
+      types = (data.data || [])
+        .filter((type: TypeData) => {
+          if (type.value === 'ALL_GRENADES' || type.name === 'All Grenades') return false;
+          const key = (type.value || type.name).toUpperCase();
+          if (seenValues.has(key)) return false;
+          seenValues.add(key);
+          return true;
+        })
+        .map((type: TypeData) => ({
+          id: type.id,
+          documentId: type.documentId,
+          value: type.documentId,
+          label: type.name
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label));
     } catch (error) {
       console.error('Error fetching types:', error);
     }

@@ -8,12 +8,13 @@
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import { loadFilterData } from '$lib/stores/filters';
+	import { loadPublishedGrenades } from '$lib/stores/grenades';
 
 	$: isAuthRoute = $page.url.pathname.startsWith('/auth');
 
-	// Load filter data immediately and track loading state
+	// Load filter metadata and published grenades immediately in parallel
 	let isLoading = true;
-	let filterDataPromise = loadFilterData().finally(() => {
+	let filterDataPromise = Promise.all([loadFilterData(), loadPublishedGrenades()]).finally(() => {
 		isLoading = false;
 	});
 </script>

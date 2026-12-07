@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { filters, loadFilterData } from '$lib/stores/filters';
+  import { filters } from '$lib/stores/filters';
   import { fade, fly } from 'svelte/transition';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { searchTerm } from '$lib/stores/search';
+  import { user } from '$lib/stores/auth';
   
   const STRAPI_URL = import.meta.env.VITE_STRAPI_URL;
 
   export let grenades = [];
   export let skipFetch = false;
+  export let applyGlobalFilters = true;
   let filteredGrenades = [];
   let searchFilteredGrenades = [];
   let animationKey = 0;
@@ -67,20 +69,42 @@
     }
   });
 
-  // Remove or modify the reactive statement that watches filters
+  // Reactively re-apply filters whenever grenades, filters, search, or user change
   $: {
-    if (($filters || $searchTerm) && grenades.length > 0) {
-      console.log('Filters changed, applying filters...');
-      animationKey++;
-      applyFilters();
-    }
+    grenades;
+    $filters;
+    $searchTerm;
+    $user;
+    applyGlobalFilters;
+    animationKey++;
+    applyFilters();
+  }
+
+  $: hasActiveFilters =
+    applyGlobalFilters &&
+    ($filters.map !== 'All Maps' ||
+      $filters.team !== 'Both Teams' ||
+      $filters.grenade !== 'All Grenades' ||
+      $filters.collection !== 'No Collection' ||
+      Boolean($searchTerm));
+
+  function handleResetFilters() {
+    filters.set({
+      map: 'All Maps',
+      team: 'Both Teams',
+      grenade: 'All Grenades',
+      collection: 'No Collection'
+    });
+    searchTerm.set('');
   }
 
   function applyFilters() {
-    console.log('Applying filters with:', $filters);
-    
-    filteredGrenades = grenades.filter(grenade => {
+    filteredGrenades = (grenades || []).filter(grenade => {
       if (!grenade) return false;
+
+      if (!applyGlobalFilters) {
+        return true;
+      }
 
       // Map filter
       if ($filters.map !== 'All Maps' && grenade.map !== $filters.map) {
@@ -97,15 +121,26 @@
         return false;
       }
 
+      // Collection filter
+      if ($filters.collection !== 'No Collection') {
+        if ($filters.collection === 'Liked') {
+          if (!$user || !grenade.likedBy?.some(u => u.id === $user.id)) {
+            return false;
+          }
+        } else {
+          return false;
+        }
+      }
+
       return true;
     });
 
     // Apply search filter
-    if ($searchTerm) {
+    if (applyGlobalFilters && $searchTerm) {
       const searchLower = $searchTerm.toLowerCase();
       searchFilteredGrenades = filteredGrenades.filter(grenade => {
         const fullTitle = `${grenade.map}: ${grenade.title}`.toLowerCase();
-        return fullTitle.includes(searchLower);
+        return fullTitle.includes(searchLower) || (grenade.author || '').toLowerCase().includes(searchLower);
       });
     } else {
       searchFilteredGrenades = filteredGrenades;
@@ -138,8 +173,24 @@
   }
 </script>
 
-<div class="grenade-grid">
-  {#each searchFilteredGrenades as grenade, i (grenade.id + animationKey)}
+{#if searchFilteredGrenades.length === 0}
+  <div class="empty-state">
+    <p>
+      {#if $filters.collection === 'Liked' && !$user}
+        Sign in with Steam to view your liked grenades.
+      {:else if hasActiveFilters}
+        No grenades match your current filters.
+      {:else}
+        No grenades found.
+      {/if}
+    </p>
+    {#if hasActiveFilters}
+      <button class="reset-btn" on:click={handleResetFilters}>Reset Filters</button>
+    {/if}
+  </div>
+{:else}
+  <div class="grenade-grid">
+    {#each searchFilteredGrenades as grenade, i (grenade.id + '-' + animationKey)}
     <a 
       href="/grenades/{grenade.documentId}{grenade.status === 'draft' ? '?status=draft' : ''}" 
       class="grenade-card"
@@ -196,10 +247,45 @@
         </div>
       </div>
     </a>
-  {/each}
-</div>
+    {/each}
+  </div>
+{/if}
 
 <style>
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-4);
+    min-height: 240px;
+    padding: var(--spacing-8);
+    color: var(--color-text-secondary);
+    text-align: center;
+    background-color: var(--color-surface);
+    border-radius: var(--radius-md);
+  }
+
+  .empty-state p {
+    margin: 0;
+    font-size: var(--font-size-base);
+  }
+
+  .reset-btn {
+    background-color: var(--color-primary);
+    color: white;
+    border: none;
+    padding: var(--spacing-2) var(--spacing-4);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+    transition: opacity 0.2s ease;
+  }
+
+  .reset-btn:hover {
+    opacity: 0.9;
+  }
   .grenade-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));

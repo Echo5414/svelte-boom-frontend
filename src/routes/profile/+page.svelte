@@ -33,15 +33,15 @@
     try {
       const [publishedResponse, draftResponse, likedResponse] = await Promise.all([
         fetch(
-          `${STRAPI_URL}/api/grenades?filters[user][id][$eq]=${$user.id}&status=published&populate=*`,
+          `${STRAPI_URL}/api/grenades?filters[user][id][$eq]=${$user.id}&status=published&populate=*&pagination[pageSize]=100`,
           { headers: { 'Authorization': `Bearer ${jwt}` } }
         ),
         fetch(
-          `${STRAPI_URL}/api/grenades?filters[user][id][$eq]=${$user.id}&status=draft&populate=*`,
+          `${STRAPI_URL}/api/grenades?filters[user][id][$eq]=${$user.id}&status=draft&populate=*&pagination[pageSize]=100`,
           { headers: { 'Authorization': `Bearer ${jwt}` } }
         ),
         fetch(
-          `${STRAPI_URL}/api/grenades?filters[likedBy][id][$eq]=${$user.id}&status=published&populate=*`,
+          `${STRAPI_URL}/api/grenades?filters[likedBy][id][$eq]=${$user.id}&status=published&populate=*&pagination[pageSize]=100`,
           { headers: { 'Authorization': `Bearer ${jwt}` } }
         )
       ]);
@@ -124,17 +124,23 @@
     }
   }
 
-  // Subscribe to grenade store changes
-  $: if ($grenadeStore.lastUpdate) {
+  let loadedUserId: number | null = null;
+  let lastSeenUpdate = $grenadeStore.lastUpdate;
+
+  // Load profile data as soon as the authenticated user resolves (including on direct page refresh)
+  $: if ($user?.id && $user.id !== loadedUserId) {
+    loadedUserId = $user.id;
+    lastSeenUpdate = $grenadeStore.lastUpdate;
+    loadAllData();
+  }
+
+  // Subscribe to subsequent grenade store changes without double-fetching on mount
+  $: if (loadedUserId && $grenadeStore.lastUpdate !== lastSeenUpdate) {
+    lastSeenUpdate = $grenadeStore.lastUpdate;
     refresh();
   }
 
-  // Only load data once on mount
   onMount(() => {
-    if ($user) {
-      loadAllData();
-    }
-    
     // Add visibility change listener
     document.addEventListener('visibilitychange', handleVisibilityChange);
     
@@ -195,11 +201,11 @@
     {:else}
       <div class="grenades-container" transition:fade>
         {#if activeTab === 'published'}
-          <GrenadeGrid grenades={publishedGrenades} skipFetch={true} />
+          <GrenadeGrid grenades={publishedGrenades} skipFetch={true} applyGlobalFilters={false} />
         {:else if activeTab === 'drafts'}
-          <GrenadeGrid grenades={draftGrenades} skipFetch={true} />
+          <GrenadeGrid grenades={draftGrenades} skipFetch={true} applyGlobalFilters={false} />
         {:else if activeTab === 'liked'}
-          <GrenadeGrid grenades={likedGrenades} skipFetch={true} />
+          <GrenadeGrid grenades={likedGrenades} skipFetch={true} applyGlobalFilters={false} />
         {/if}
       </div>
     {/if}
