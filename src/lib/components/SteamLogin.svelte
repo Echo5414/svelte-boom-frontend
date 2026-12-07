@@ -4,21 +4,27 @@
   import { onMount } from 'svelte';
   
   const handleSteamLogin = () => {
+    const origin = window.location.origin;
     const steamLoginUrl = new URL('https://steamcommunity.com/openid/login');
     const params = new URLSearchParams({
       'openid.ns': 'http://specs.openid.net/auth/2.0',
       'openid.mode': 'checkid_setup',
-      'openid.return_to': `${import.meta.env.VITE_FRONTEND_URL}/auth/steam/callback`,
-      'openid.realm': import.meta.env.VITE_FRONTEND_URL,
+      'openid.return_to': `${origin}/auth/steam/callback`,
+      'openid.realm': origin,
       'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
       'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select'
     });
     
+    const authUrl = `${steamLoginUrl.toString()}?${params.toString()}`;
     const loginWindow = window.open(
-      `${steamLoginUrl.toString()}?${params.toString()}`,
+      authUrl,
       'Steam Login',
       'width=800,height=600,status=0,location=0,menubar=0'
     );
+
+    if (!loginWindow) {
+      window.location.href = authUrl;
+    }
   };
 
   // Add message event listener
@@ -26,11 +32,12 @@
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
 
-      if (event.data.type === 'STEAM_AUTH_SUCCESS') {
+      if (event.data?.type === 'STEAM_AUTH_SUCCESS') {
+        if (event.data.data?.user && event.data.data?.jwt) {
+          login(event.data.data.user, event.data.data.jwt);
+        }
         // Refresh the page after successful login
         window.location.reload();
-        // Or use goto to navigate to a specific page
-        // goto('/profile');
       }
     };
 

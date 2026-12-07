@@ -3,7 +3,7 @@
   import Tooltip from './Tooltip.svelte';
   import SteamLogin from './SteamLogin.svelte';
   import { userSectionWidth } from '$lib/stores/userSection';
-  import { user, logout, login } from '$lib/stores/auth';
+  import { user, logout } from '$lib/stores/auth';
   import { onMount } from 'svelte';
   import { browser } from '$app/environment';
   
@@ -56,17 +56,6 @@
         });
       }
     }
-  }
-
-  if (browser) {
-    window.addEventListener('message', (event) => {
-      if (event.origin !== import.meta.env.VITE_FRONTEND_URL) return;
-      
-      if (event.data.type === 'steam-login-success') {
-        const { user, jwt } = event.data;
-        login(user, jwt);
-      }
-    });
   }
 </script>
 
